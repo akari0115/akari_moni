@@ -1,0 +1,1562 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>事業モニタリングアプリ</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js"></script>
+    <style>
+        * { box-sizing: border-box; }
+        body { 
+            margin: 0; 
+            font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Roboto', 'Helvetica Neue', Arial, sans-serif;
+            font-weight: 400;
+            -webkit-font-smoothing: antialiased;
+            -moz-osx-font-smoothing: grayscale;
+        }
+        h1, h2, h3, h4, h5, h6 { font-weight: 500; }
+        .font-bold { font-weight: 600 !important; }
+        .font-semibold { font-weight: 600 !important; }
+        .font-medium { font-weight: 500 !important; }
+        .font-normal { font-weight: 400 !important; }
+        .font-light { font-weight: 300 !important; }
+        .sidebar { transition: width 0.3s ease; }
+        .icon { width: 20px; height: 20px; display: inline-block; }
+        @media (max-width: 768px) {
+            .sidebar { position: fixed; z-index: 1000; height: 100vh; }
+            .sidebar.closed { width: 0 !important; }
+        }
+    </style>
+</head>
+<body class="bg-blue-50" style="background-color: #e8f0f7;">
+    <div id="app" class="flex h-screen">
+        <!-- Sidebar -->
+        <aside id="sidebar" class="sidebar bg-gradient-to-b from-blue-700 to-blue-900 text-white w-64 overflow-hidden">
+            <div class="p-6">
+                <div class="flex items-center gap-2 mb-8">
+                    <svg class="w-8 h-8" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m-6 0a2 2 0 002 2h2a2 2 0 002-2m0 0V5a2 2 0 012-2h2a2 2 0 012 2v14a2 2 0 01-2 2h-2a2 2 0 01-2-2z"/>
+                    </svg>
+                    <h1 class="text-xl font-bold">事業モニタリング</h1>
+                </div>
+                <nav class="space-y-2" id="nav-menu"></nav>
+            </div>
+        </aside>
+
+        <!-- Main Content -->
+        <div class="flex-1 flex flex-col overflow-hidden">
+            <!-- Header -->
+            <header class="bg-white shadow-sm border-b border-gray-200 px-6 py-4">
+                <div class="flex items-center justify-between">
+                    <div class="flex items-center gap-4">
+                        <button onclick="toggleSidebar()" class="p-2 hover:bg-gray-100 rounded-lg transition-colors">
+                            <svg id="menu-icon" class="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 6h16M4 12h16M4 18h16"/>
+                            </svg>
+                        </button>
+                        <h2 id="page-title" class="text-2xl font-bold text-gray-800"></h2>
+                    </div>
+                    <div class="text-sm text-gray-500" id="current-date"></div>
+                </div>
+            </header>
+
+            <!-- Content Area -->
+            <main class="flex-1 overflow-auto p-6" id="content"></main>
+        </div>
+    </div>
+
+    <script>
+        // State Management
+        const state = {
+            currentTab: 'themes',
+            sidebarOpen: true,
+            themes: JSON.parse(localStorage.getItem('themes') || '[]'),
+            minutes: JSON.parse(localStorage.getItem('minutes') || '[]'),
+            dashboard: JSON.parse(localStorage.getItem('dashboard') || '[]'),
+            dataFiles: JSON.parse(localStorage.getItem('dataFiles') || '[]'),
+            queries: JSON.parse(localStorage.getItem('queries') || '[]'),
+            issues: JSON.parse(localStorage.getItem('issues') || '[]')
+        };
+
+        // Menu Items - 青のトーンで統一
+        const menuItems = [
+            { id: 'home', label: 'ホーム', icon: 'home' },
+            { id: 'themes', label: '注力テーマ', icon: 'clipboard-list', description: '事業モニタリングにおける重点テーマを管理', color: 'from-blue-400 to-blue-500' },
+            { id: 'dashboard', label: '基礎データ', icon: 'trending-up', description: '基礎データとスプレッドシートを管理', color: 'from-blue-600 to-blue-700' },
+            { id: 'minutes', label: '議事録管理', icon: 'users', description: '会議の議事録とファイルを管理', color: 'from-blue-500 to-blue-600' },
+            { id: 'files', label: 'ファイル管理', icon: 'folder', description: '分析データとファイルを一元管理', color: 'from-blue-700 to-blue-800' },
+            { id: 'queries', label: 'クエリ管理', icon: 'database', description: 'よく使うクエリを保存・管理', color: 'from-blue-500 to-blue-700' },
+            { id: 'issues', label: '課題管理', icon: 'message-circle', description: '分析から回答までのタスク管理', color: 'from-blue-600 to-blue-800' }
+        ];
+
+        // Icons
+        const icons = {
+            home: '<path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M3 12l2-2m0 0l7-7 7 7M5 10v10a1 1 0 001 1h3m10-11l2 2m-2-2v10a1 1 0 01-1 1h-3m-6 0a1 1 0 001-1v-4a1 1 0 011-1h2a1 1 0 011 1v4a1 1 0 001 1m-6 0h6"/>',
+            'clipboard-list': '<path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2m-3 7h3m-3 4h3m-6-4h.01M9 16h.01"/>',
+            'trending-up': '<path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 7h8m0 0v8m0-8l-8 8-4-4-6 6"/>',
+            users: '<path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 4.354a4 4 0 110 5.292M15 21H3v-1a6 6 0 0112 0v1zm0 0h6v-1a6 6 0 00-9-5.197M13 7a4 4 0 11-8 0 4 4 0 018 0z"/>',
+            'message-circle': '<path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M8 12h.01M12 12h.01M16 12h.01M21 12c0 4.418-4.03 8-9 8a9.863 9.863 0 01-4.255-.949L3 20l1.395-3.72C3.512 15.042 3 13.574 3 12c0-4.418 4.03-8 9-8s9 3.582 9 8z"/>',
+            target: '<path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 8c-1.657 0-3 .895-3 2s1.343 2 3 2 3 .895 3 2-1.343 2-3 2m0-8c1.11 0 2.08.402 2.599 1M12 8V7m0 1v8m0 0v1m0-1c-1.11 0-2.08-.402-2.599-1M21 12a9 9 0 11-18 0 9 9 0 0118 0z"/>',
+            calendar: '<path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M8 7V3m8 4V3m-9 8h10M5 21h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v12a2 2 0 002 2z"/>',
+            'file-text': '<path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"/>',
+            'bar-chart': '<path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m-6 0a2 2 0 002 2h2a2 2 0 002-2m0 0V5a2 2 0 012-2h2a2 2 0 012 2v14a2 2 0 01-2 2h-2a2 2 0 01-2-2z"/>',
+            folder: '<path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M3 7v10a2 2 0 002 2h14a2 2 0 002-2V9a2 2 0 00-2-2h-6l-2-2H5a2 2 0 00-2 2z"/>',
+            database: '<path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 7v10c0 2.21 3.582 4 8 4s8-1.79 8-4V7M4 7c0 2.21 3.582 4 8 4s8-1.79 8-4M4 7c0-2.21 3.582-4 8-4s8 1.79 8 4m0 5c0 2.21-3.582 4-8 4s-8-1.79-8-4"/>',
+            'alert-circle': '<path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 8v4m0 4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z"/>',
+            plus: '<path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 4v16m8-8H4"/>',
+            edit: '<path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z"/>',
+            trash: '<path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16"/>',
+            upload: '<path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M7 16a4 4 0 01-.88-7.903A5 5 0 1115.9 6L16 6a5 5 0 011 9.9M15 13l-3-3m0 0l-3 3m3-3v12"/>',
+            download: '<path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4"/>',
+            x: '<path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"/>',
+            'x-circle': '<path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M10 14l2-2m0 0l2-2m-2 2l-2-2m2 2l2 2m7-2a9 9 0 11-18 0 9 9 0 0118 0z"/>',
+            copy: '<path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M8 16H6a2 2 0 01-2-2V6a2 2 0 012-2h8a2 2 0 012 2v2m-6 12h8a2 2 0 002-2v-8a2 2 0 00-2-2h-8a2 2 0 00-2 2v8a2 2 0 002 2z"/>',
+            search: '<path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z"/>',
+            check: '<path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13l4 4L19 7"/>'
+        };
+
+        function getSvgIcon(name) {
+            return `<svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">${icons[name] || ''}</svg>`;
+        }
+
+        // Initialize
+        function init() {
+            renderMenu();
+            updateDate();
+            setInterval(updateDate, 60000);
+            navigateTo('home');
+        }
+
+        function updateDate() {
+            const date = new Date();
+            document.getElementById('current-date').textContent = date.toLocaleDateString('ja-JP', {
+                year: 'numeric',
+                month: 'long',
+                day: 'numeric',
+                weekday: 'long'
+            });
+        }
+
+        function toggleSidebar() {
+            state.sidebarOpen = !state.sidebarOpen;
+            const sidebar = document.getElementById('sidebar');
+            if (state.sidebarOpen) {
+                sidebar.classList.remove('closed');
+                sidebar.style.width = '16rem';
+            } else {
+                sidebar.classList.add('closed');
+                sidebar.style.width = '0';
+            }
+        }
+
+        function renderMenu() {
+            const nav = document.getElementById('nav-menu');
+            nav.innerHTML = menuItems.map(item => `
+                <button onclick="navigateTo('${item.id}')" 
+                    class="nav-item w-full flex items-center gap-3 px-4 py-3 rounded-lg transition-colors hover:bg-blue-800 ${state.currentTab === item.id ? 'bg-blue-600 shadow-lg' : ''} ${item.id === 'minutes' ? 'mt-6' : ''}"
+                    data-tab="${item.id}">
+                    ${getSvgIcon(item.icon)}
+                    <span class="font-medium">${item.label}</span>
+                </button>
+            `).join('');
+        }
+
+        function navigateTo(tab) {
+            state.currentTab = tab;
+            const item = menuItems.find(m => m.id === tab);
+            document.getElementById('page-title').textContent = item.label;
+            
+            // Update active state
+            document.querySelectorAll('.nav-item').forEach(btn => {
+                if (btn.dataset.tab === tab) {
+                    btn.classList.add('bg-blue-600', 'shadow-lg');
+                    btn.classList.remove('hover:bg-blue-800');
+                } else {
+                    btn.classList.remove('bg-blue-600', 'shadow-lg');
+                    btn.classList.add('hover:bg-blue-800');
+                }
+            });
+
+            // Render content
+            const content = document.getElementById('content');
+            switch(tab) {
+                case 'home': content.innerHTML = renderHome(); break;
+                case 'themes': content.innerHTML = renderThemes(); break;
+                case 'minutes': content.innerHTML = renderMinutes(); break;
+                case 'dashboard': content.innerHTML = renderDashboard(); break;
+                case 'files': content.innerHTML = renderFiles(); break;
+                case 'queries': content.innerHTML = renderQueries(); break;
+                case 'issues': content.innerHTML = renderIssues(); break;
+            }
+        }
+
+        // Save functions
+        function saveData(key, data) {
+            state[key] = data;
+            localStorage.setItem(key, JSON.stringify(data));
+        }
+
+        // Home Component
+        function renderHome() {
+            const features = menuItems.filter(item => item.id !== 'home');
+            
+            return `
+                <div class="space-y-8">
+                    <!-- Welcome Section -->
+                    <div class="text-center py-8">
+                        <h1 class="text-4xl font-semibold text-gray-800 mb-4">事業モニタリング</h1>
+                        <p class="text-lg text-gray-600 font-normal">情報を集約し、効率的に管理するためのプラットフォーム</p>
+                    </div>
+
+                    <!-- Feature Cards -->
+                    <div>
+                        <!-- Main Features (Large) -->
+                        <div class="grid grid-cols-1 md:grid-cols-2 gap-6 mb-6">
+                            ${features.filter(f => f.id === 'themes').map(feature => `
+                                <div class="bg-white p-6 rounded-xl shadow-md hover:shadow-xl transition-all duration-300">
+                                    <div class="flex items-center justify-between mb-4">
+                                        <div class="flex items-center gap-3">
+                                            <svg class="w-14 h-14 text-black" fill="none" stroke="currentColor" viewBox="0 0 24 24" stroke-width="1.5">
+                                                ${icons[feature.icon]}
+                                            </svg>
+                                            <p class="text-xl text-gray-700 font-medium">${feature.label}</p>
+                                        </div>
+                                        <button onclick="navigateTo('${feature.id}')" class="text-blue-600 hover:text-blue-700 text-sm font-medium">
+                                            すべて見る →
+                                        </button>
+                                    </div>
+                                    <div class="space-y-2 max-h-80 overflow-y-auto">
+                                        ${state.themes.length === 0 ? `
+                                            <div class="text-center py-8 text-gray-400">
+                                                <p class="text-sm">テーマがまだ登録されていません</p>
+                                                <button onclick="navigateTo('themes')" class="mt-2 text-blue-600 hover:text-blue-700 text-xs">
+                                                    + 新しいテーマを追加
+                                                </button>
+                                            </div>
+                                        ` : state.themes.slice(0, 5).map(theme => `
+                                            <div class="p-3 bg-gray-50 rounded-lg hover:bg-gray-100 transition-colors cursor-pointer" onclick="navigateTo('themes')">
+                                                <div class="flex items-start justify-between gap-2">
+                                                    <div class="flex-1 min-w-0">
+                                                        <div class="flex items-center gap-2 mb-1">
+                                                            <span class="px-2 py-0.5 rounded text-xs font-medium bg-blue-100 text-blue-800">
+                                                                ${theme.funnel || '未設定'}
+                                                            </span>
+                                                            <span class="px-2 py-0.5 rounded-full text-xs ${theme.status === 'active' ? 'bg-green-100 text-green-700' : theme.status === 'completed' ? 'bg-gray-100 text-gray-700' : 'bg-yellow-100 text-yellow-700'}">
+                                                                ${theme.status === 'active' ? '進行中' : theme.status === 'completed' ? '完了' : '保留'}
+                                                            </span>
+                                                        </div>
+                                                        <p class="text-sm font-medium text-gray-800 truncate">${theme.title}</p>
+                                                        <p class="text-xs text-gray-500 mt-1 line-clamp-2">${theme.description}</p>
+                                                    </div>
+                                                </div>
+                                            </div>
+                                        `).join('')}
+                                        ${state.themes.length > 5 ? `
+                                            <div class="text-center pt-2">
+                                                <button onclick="navigateTo('themes')" class="text-xs text-blue-600 hover:text-blue-700">
+                                                    他 ${state.themes.length - 5} 件を見る
+                                                </button>
+                                            </div>
+                                        ` : ''}
+                                    </div>
+                                </div>
+                            `).join('')}
+                            ${features.filter(f => f.id === 'dashboard').map(feature => `
+                                <div class="bg-white p-6 rounded-xl shadow-md hover:shadow-xl transition-all duration-300">
+                                    <div class="flex items-center justify-between mb-4">
+                                        <div class="flex items-center gap-3">
+                                            <svg class="w-14 h-14 text-black" fill="none" stroke="currentColor" viewBox="0 0 24 24" stroke-width="1.5">
+                                                ${icons[feature.icon]}
+                                            </svg>
+                                            <p class="text-xl text-gray-700 font-medium">${feature.label}</p>
+                                        </div>
+                                        <button onclick="navigateTo('${feature.id}')" class="text-blue-600 hover:text-blue-700 text-sm font-medium">
+                                            すべて見る →
+                                        </button>
+                                    </div>
+                                    <div class="space-y-2 max-h-80 overflow-y-auto">
+                                        ${state.dashboard.length === 0 ? `
+                                            <div class="text-center py-8 text-gray-400">
+                                                <p class="text-sm">基礎データがまだ登録されていません</p>
+                                                <button onclick="navigateTo('dashboard')" class="mt-2 text-blue-600 hover:text-blue-700 text-xs">
+                                                    + 新しいデータを追加
+                                                </button>
+                                            </div>
+                                        ` : state.dashboard.slice(0, 5).map(data => `
+                                            <div class="p-3 bg-gray-50 rounded-lg hover:bg-gray-100 transition-colors">
+                                                <div class="flex items-start justify-between gap-2">
+                                                    <div class="flex-1 min-w-0">
+                                                        <p class="text-sm font-medium text-gray-800 mb-1">${data.name}</p>
+                                                        ${data.url ? `
+                                                            <a href="${data.url}" target="_blank" onclick="event.stopPropagation()" class="inline-flex items-center gap-1 text-blue-600 hover:text-blue-700 text-xs">
+                                                                <svg class="w-3 h-3" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                                                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M10 6H6a2 2 0 00-2 2v10a2 2 0 002 2h10a2 2 0 002-2v-4M14 4h6m0 0v6m0-6L10 14"/>
+                                                                </svg>
+                                                                スプシを開く
+                                                            </a>
+                                                        ` : ''}
+                                                        ${data.description ? `
+                                                            <p class="text-xs text-gray-500 mt-1 line-clamp-1">${data.description}</p>
+                                                        ` : ''}
+                                                    </div>
+                                                </div>
+                                            </div>
+                                        `).join('')}
+                                        ${state.dashboard.length > 5 ? `
+                                            <div class="text-center pt-2">
+                                                <button onclick="navigateTo('dashboard')" class="text-xs text-blue-600 hover:text-blue-700">
+                                                    他 ${state.dashboard.length - 5} 件を見る
+                                                </button>
+                                            </div>
+                                        ` : ''}
+                                    </div>
+                                </div>
+                            `).join('')}
+                        </div>
+
+                        <!-- Management Features (Small) -->
+                        <div class="grid grid-cols-2 md:grid-cols-4 gap-4">
+                            ${features.filter(f => f.id !== 'themes' && f.id !== 'dashboard').map(feature => `
+                                <div onclick="navigateTo('${feature.id}')" 
+                                    class="group cursor-pointer bg-white p-6 rounded-xl shadow-md hover:shadow-xl transform hover:scale-105 transition-all duration-300">
+                                    <div class="flex flex-col items-center text-center">
+                                        <svg class="w-20 h-20 mb-3 text-black" fill="none" stroke="currentColor" viewBox="0 0 24 24" stroke-width="1.5">
+                                            ${icons[feature.icon]}
+                                        </svg>
+                                        <p class="text-sm text-gray-700 font-medium">${feature.label}</p>
+                                    </div>
+                                </div>
+                            `).join('')}
+                        </div>
+                    </div>
+
+                    <!-- Quick Access -->
+                    <div class="p-6">
+                        <h3 class="text-xl font-semibold text-gray-800 mb-4">クイックアクセス</h3>
+                        <div class="grid grid-cols-2 md:grid-cols-3 gap-4">
+                            <button onclick="navigateTo('themes')" class="flex flex-col items-center gap-2 bg-white px-4 py-5 rounded-lg shadow hover:shadow-md transition-shadow">
+                                <svg class="w-14 h-14 text-black" fill="none" stroke="currentColor" viewBox="0 0 24 24" stroke-width="1.5">
+                                    ${icons['clipboard-list']}
+                                </svg>
+                                <span class="text-sm font-medium text-gray-700">テーマ追加</span>
+                            </button>
+                            <button onclick="navigateTo('minutes')" class="flex flex-col items-center gap-2 bg-white px-4 py-5 rounded-lg shadow hover:shadow-md transition-shadow">
+                                <svg class="w-14 h-14 text-black" fill="none" stroke="currentColor" viewBox="0 0 24 24" stroke-width="1.5">
+                                    ${icons['users']}
+                                </svg>
+                                <span class="text-sm font-medium text-gray-700">議事録追加</span>
+                            </button>
+                            <button onclick="navigateTo('dashboard')" class="flex flex-col items-center gap-2 bg-white px-4 py-5 rounded-lg shadow hover:shadow-md transition-shadow">
+                                <svg class="w-14 h-14 text-black" fill="none" stroke="currentColor" viewBox="0 0 24 24" stroke-width="1.5">
+                                    ${icons['trending-up']}
+                                </svg>
+                                <span class="text-sm font-medium text-gray-700">基礎データ</span>
+                            </button>
+                        </div>
+                    </div>
+
+                    <!-- Info Section -->
+                    <div class="grid grid-cols-1 md:grid-cols-2 gap-6">
+                        <div class="bg-white p-6 rounded-lg shadow-md border border-gray-200">
+                            <h4 class="text-lg font-bold text-gray-800 mb-3 flex items-center gap-2">
+                                ${getSvgIcon('database')}
+                                データ統計
+                            </h4>
+                            <div class="space-y-2">
+                                <div class="flex justify-between items-center">
+                                    <span class="text-sm text-gray-600">総ファイル数</span>
+                                    <span class="text-sm font-bold text-gray-800">${state.dataFiles.length}</span>
+                                </div>
+                                <div class="flex justify-between items-center">
+                                    <span class="text-sm text-gray-600">保存クエリ数</span>
+                                    <span class="text-sm font-bold text-gray-800">${state.queries.length}</span>
+                                </div>
+                                <div class="flex justify-between items-center">
+                                    <span class="text-sm text-gray-600">総課題数</span>
+                                    <span class="text-sm font-bold text-gray-800">${state.issues.length}</span>
+                                </div>
+                            </div>
+                        </div>
+                        <div class="bg-white p-6 rounded-lg shadow-md border border-gray-200">
+                            <h4 class="text-lg font-bold text-gray-800 mb-3 flex items-center gap-2">
+                                ${getSvgIcon('alert-circle')}
+                                アクションが必要
+                            </h4>
+                            <div class="space-y-2">
+                                <div class="flex justify-between items-center">
+                                    <span class="text-sm text-gray-600">進行中のテーマ</span>
+                                    <span class="text-sm font-bold text-blue-600">${state.themes.filter(t => t.status === 'active').length}</span>
+                                </div>
+                                <div class="flex justify-between items-center">
+                                    <span class="text-sm text-gray-600">高優先度の課題</span>
+                                    <span class="text-sm font-bold text-blue-800">${state.issues.filter(i => i.priority === 'high' && i.status !== '完了').length}</span>
+                                </div>
+                                <div class="flex justify-between items-center">
+                                    <span class="text-sm text-gray-600">未完了の課題</span>
+                                    <span class="text-sm font-bold text-blue-700">${state.issues.filter(i => i.status !== '完了').length}</span>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            `;
+        }
+
+        // Themes Component
+        function renderThemes() {
+            return `
+                <div class="space-y-6">
+                    <div class="flex justify-between items-center">
+                        <div class="flex items-center gap-3">
+                            ${getSvgIcon('clipboard-list')}
+                            <div>
+                                <h3 class="text-xl font-bold text-gray-800">現在の注力テーマ</h3>
+                                <p class="text-sm text-gray-500">事業モニタリングにおける重点テーマを管理</p>
+                            </div>
+                        </div>
+                        <button onclick="showThemeForm()" class="flex items-center gap-2 bg-blue-600 text-white px-4 py-2 rounded-lg hover:bg-blue-700 transition-colors shadow-md">
+                            ${getSvgIcon('plus')}
+                            新規テーマ追加
+                        </button>
+                    </div>
+                    <div id="theme-form-container"></div>
+                    <div id="themes-list">${renderThemesList()}</div>
+                </div>
+            `;
+        }
+
+        function renderThemesList() {
+            if (state.themes.length === 0) {
+                return '<div class="bg-white p-12 rounded-lg shadow-md text-center text-gray-500">テーマがまだ登録されていません。</div>';
+            }
+            return state.themes.map(theme => `
+                <div class="bg-white p-6 rounded-lg shadow-md border border-gray-200 hover:shadow-lg transition-shadow mb-4">
+                    <div class="flex justify-between items-start mb-3">
+                        <div class="flex-1">
+                            <div class="flex items-center gap-2 mb-2">
+                                <span class="px-3 py-1 rounded-lg text-xs font-medium bg-blue-100 text-blue-800 border border-blue-300">
+                                    📍 ${theme.funnel || '未設定'}
+                                </span>
+                            </div>
+                            <h4 class="text-lg font-bold text-gray-800">${theme.title}</h4>
+                        </div>
+                        <div class="flex gap-2">
+                            <button onclick="editTheme('${theme.id}')" class="p-2 text-blue-600 hover:bg-blue-50 rounded-lg">
+                                ${getSvgIcon('edit')}
+                            </button>
+                            <button onclick="deleteTheme('${theme.id}')" class="p-2 text-red-600 hover:bg-red-50 rounded-lg">
+                                ${getSvgIcon('trash')}
+                            </button>
+                        </div>
+                    </div>
+                    <p class="text-gray-600 mb-4">${theme.description}</p>
+                    <div class="flex gap-2 items-center flex-wrap">
+                        <span class="px-3 py-1 rounded-full text-xs font-medium border ${getPriorityClass(theme.priority)}">
+                            優先度: ${getPriorityLabel(theme.priority)}
+                        </span>
+                        <span class="px-3 py-1 rounded-full text-xs font-medium border ${getStatusClass(theme.status)}">
+                            ${getStatusLabel(theme.status)}
+                        </span>
+                        <span class="text-xs text-gray-400 ml-auto">
+                            作成日: ${new Date(theme.createdAt).toLocaleDateString('ja-JP')}
+                        </span>
+                    </div>
+                </div>
+            `).join('');
+        }
+
+        function showThemeForm(editId = null) {
+            const theme = editId ? state.themes.find(t => t.id === editId) : null;
+            document.getElementById('theme-form-container').innerHTML = `
+                <div class="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50" onclick="if(event.target === this) hideThemeForm()">
+                    <div class="bg-white p-8 rounded-xl shadow-2xl max-w-2xl w-full mx-4 max-h-[90vh] overflow-y-auto" onclick="event.stopPropagation()">
+                        <div class="flex justify-between items-center mb-6">
+                            <h4 class="text-2xl font-bold text-gray-800">${editId ? 'テーマを編集' : '新しいテーマを追加'}</h4>
+                            <button onclick="hideThemeForm()" class="p-2 hover:bg-gray-100 rounded-lg transition-colors">
+                                ${getSvgIcon('x')}
+                            </button>
+                        </div>
+                        <form onsubmit="saveTheme(event, '${editId || ''}')" class="space-y-5">
+                            <div>
+                                <label class="block text-sm font-medium text-gray-700 mb-2">対象ファネル</label>
+                                <select name="funnel" required class="w-full px-4 py-3 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent">
+                                    <option value="">選択してください</option>
+                                    <option value="面談前" ${theme && theme.funnel === '面談前' ? 'selected' : ''}>面談前</option>
+                                    <option value="面談中" ${theme && theme.funnel === '面談中' ? 'selected' : ''}>面談中</option>
+                                    <option value="応募" ${theme && theme.funnel === '応募' ? 'selected' : ''}>応募</option>
+                                    <option value="書類OK" ${theme && theme.funnel === '書類OK' ? 'selected' : ''}>書類OK</option>
+                                    <option value="内定" ${theme && theme.funnel === '内定' ? 'selected' : ''}>内定</option>
+                                </select>
+                            </div>
+                            <div>
+                                <label class="block text-sm font-medium text-gray-700 mb-2">施策名</label>
+                                <input type="text" name="title" value="${theme ? theme.title : ''}" required
+                                    placeholder="例: 応募率向上キャンペーン"
+                                    class="w-full px-4 py-3 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent">
+                            </div>
+                            <div>
+                                <label class="block text-sm font-medium text-gray-700 mb-2">詳細</label>
+                                <textarea name="description" required rows="5"
+                                    placeholder="施策の詳細内容を入力してください"
+                                    class="w-full px-4 py-3 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent">${theme ? theme.description : ''}</textarea>
+                            </div>
+                            <div class="grid grid-cols-2 gap-4">
+                                <div>
+                                    <label class="block text-sm font-medium text-gray-700 mb-2">優先度</label>
+                                    <select name="priority" class="w-full px-4 py-3 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500">
+                                        <option value="high" ${theme && theme.priority === 'high' ? 'selected' : ''}>高</option>
+                                        <option value="medium" ${!theme || theme.priority === 'medium' ? 'selected' : ''}>中</option>
+                                        <option value="low" ${theme && theme.priority === 'low' ? 'selected' : ''}>低</option>
+                                    </select>
+                                </div>
+                                <div>
+                                    <label class="block text-sm font-medium text-gray-700 mb-2">ステータス</label>
+                                    <select name="status" class="w-full px-4 py-3 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500">
+                                        <option value="active" ${!theme || theme.status === 'active' ? 'selected' : ''}>進行中</option>
+                                        <option value="pending" ${theme && theme.status === 'pending' ? 'selected' : ''}>保留中</option>
+                                        <option value="completed" ${theme && theme.status === 'completed' ? 'selected' : ''}>完了</option>
+                                    </select>
+                                </div>
+                            </div>
+                            <div class="flex gap-3 pt-4">
+                                <button type="submit" class="flex-1 px-6 py-3 bg-blue-600 text-white rounded-lg hover:bg-blue-700 font-medium transition-colors">
+                                    ${editId ? '更新' : '追加'}
+                                </button>
+                                <button type="button" onclick="hideThemeForm()" class="px-6 py-3 bg-gray-200 text-gray-700 rounded-lg hover:bg-gray-300 font-medium transition-colors">
+                                    キャンセル
+                                </button>
+                            </div>
+                        </form>
+                    </div>
+                </div>
+            `;
+        }
+
+        function hideThemeForm() {
+            document.getElementById('theme-form-container').innerHTML = '';
+        }
+
+        function saveTheme(e, editId) {
+            e.preventDefault();
+            const form = e.target;
+            const data = {
+                id: editId || Date.now().toString(),
+                funnel: form.funnel.value,
+                title: form.title.value,
+                description: form.description.value,
+                priority: form.priority.value,
+                status: form.status.value,
+                createdAt: editId ? state.themes.find(t => t.id === editId).createdAt : new Date().toISOString()
+            };
+
+            if (editId) {
+                const index = state.themes.findIndex(t => t.id === editId);
+                state.themes[index] = data;
+            } else {
+                state.themes.push(data);
+            }
+
+            saveData('themes', state.themes);
+            hideThemeForm();
+            document.getElementById('themes-list').innerHTML = renderThemesList();
+        }
+
+        function editTheme(id) {
+            showThemeForm(id);
+        }
+
+        function deleteTheme(id) {
+            if (confirm('このテーマを削除しますか？')) {
+                saveData('themes', state.themes.filter(t => t.id !== id));
+                document.getElementById('themes-list').innerHTML = renderThemesList();
+            }
+        }
+
+        // Minutes Component
+        function renderMinutes() {
+            return `
+                <div class="space-y-6">
+                    <div class="flex justify-between items-center">
+                        <div class="flex items-center gap-3">
+                            ${getSvgIcon('users')}
+                            <div>
+                                <h3 class="text-xl font-semibold text-gray-800">事推モニタリング会の議事録</h3>
+                                <p class="text-sm text-gray-500">会議の議事録HTMLファイルを管理</p>
+                            </div>
+                        </div>
+                        <button onclick="showMinutesForm()" class="flex items-center gap-2 bg-blue-600 text-white px-4 py-2 rounded-lg hover:bg-blue-700 transition-colors shadow-md">
+                            ${getSvgIcon('plus')}
+                            新規議事録追加
+                        </button>
+                    </div>
+                    <div id="minutes-form-container"></div>
+                    <div id="minutes-list">${renderMinutesList()}</div>
+                </div>
+            `;
+        }
+
+        function renderMinutesList() {
+            if (state.minutes.length === 0) {
+                return '<div class="bg-white p-12 rounded-lg shadow-md text-center text-gray-500">議事録がまだ登録されていません。</div>';
+            }
+            return state.minutes.map(minute => `
+                <div class="bg-white p-6 rounded-lg shadow-md border border-gray-200 hover:shadow-lg transition-shadow mb-4">
+                    <div class="flex justify-between items-start mb-4">
+                        <div class="flex-1">
+                            <h4 class="text-lg font-semibold text-gray-800 mb-2">${minute.title}</h4>
+                            <p class="text-sm text-gray-500">開催日: ${new Date(minute.date).toLocaleDateString('ja-JP')}</p>
+                            ${minute.htmlFile ? `
+                                <button onclick="openMinutesHtml('${minute.id}')" class="mt-3 inline-flex items-center gap-2 bg-blue-600 text-white px-4 py-2 rounded-lg hover:bg-blue-700 transition-colors font-medium shadow-md">
+                                    <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M10 6H6a2 2 0 00-2 2v10a2 2 0 002 2h10a2 2 0 002-2v-4M14 4h6m0 0v6m0-6L10 14"/>
+                                    </svg>
+                                    議事録を開く
+                                </button>
+                            ` : ''}
+                        </div>
+                        <div class="flex gap-2">
+                            <button onclick="editMinutes('${minute.id}')" class="p-2 text-blue-600 hover:bg-blue-50 rounded-lg">
+                                ${getSvgIcon('edit')}
+                            </button>
+                            <button onclick="deleteMinutes('${minute.id}')" class="p-2 text-red-600 hover:bg-red-50 rounded-lg">
+                                ${getSvgIcon('trash')}
+                            </button>
+                        </div>
+                    </div>
+                    ${minute.participants && minute.participants.length > 0 ? `
+                        <div class="mb-3">
+                            <p class="text-sm font-medium text-gray-700 mb-1">参加者:</p>
+                            <div class="flex flex-wrap gap-2">
+                                ${minute.participants.map(p => `<span class="px-2 py-1 bg-blue-50 text-blue-700 text-xs rounded-full">${p}</span>`).join('')}
+                            </div>
+                        </div>
+                    ` : ''}
+                    ${minute.content ? `
+                        <div class="mb-4">
+                            <p class="text-sm font-medium text-gray-700 mb-2">メモ・備考:</p>
+                            <p class="text-gray-600 whitespace-pre-wrap text-sm">${minute.content}</p>
+                        </div>
+                    ` : ''}
+                </div>
+            `).join('');
+        }
+
+        function openMinutesHtml(minuteId) {
+            const minute = state.minutes.find(m => m.id === minuteId);
+            if (!minute || !minute.htmlFile) {
+                alert('議事録HTMLファイルが見つかりません');
+                return;
+            }
+
+            // 新しいウィンドウで HTMLを開く
+            const newWindow = window.open();
+            newWindow.document.write(minute.htmlFile.content);
+            newWindow.document.close();
+        }
+
+        function showMinutesForm(editId = null) {
+            tempHtmlFile = null;
+            const minute = editId ? state.minutes.find(m => m.id === editId) : null;
+            document.getElementById('minutes-form-container').innerHTML = `
+                <div class="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50" onclick="if(event.target === this) hideMinutesForm()">
+                    <div class="bg-white p-8 rounded-xl shadow-2xl max-w-2xl w-full mx-4 max-h-[90vh] overflow-y-auto" onclick="event.stopPropagation()">
+                        <div class="flex justify-between items-center mb-6">
+                            <h4 class="text-2xl font-semibold text-gray-800">${editId ? '議事録を編集' : '新しい議事録を追加'}</h4>
+                            <button onclick="hideMinutesForm()" class="p-2 hover:bg-gray-100 rounded-lg transition-colors">
+                                ${getSvgIcon('x')}
+                            </button>
+                        </div>
+                        <form onsubmit="saveMinutes(event, '${editId || ''}')" class="space-y-5">
+                            <div>
+                                <label class="block text-sm font-medium text-gray-700 mb-2">タイトル</label>
+                                <input type="text" name="title" value="${minute ? minute.title : ''}" required
+                                    placeholder="例: 2024年1月 事推モニタリング会"
+                                    class="w-full px-4 py-3 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent">
+                            </div>
+                            <div>
+                                <label class="block text-sm font-medium text-gray-700 mb-2">開催日</label>
+                                <input type="date" name="date" value="${minute ? minute.date : ''}" required
+                                    class="w-full px-4 py-3 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent">
+                            </div>
+                            <div>
+                                <label class="block text-sm font-medium text-gray-700 mb-2">議事録HTMLファイル</label>
+                                <div class="flex items-center gap-3">
+                                    <label class="flex items-center gap-2 bg-blue-50 text-blue-600 px-4 py-3 rounded-lg hover:bg-blue-100 cursor-pointer text-sm font-medium border-2 border-blue-200 hover:border-blue-300 transition-all">
+                                        ${getSvgIcon('upload')}
+                                        HTMLファイルを選択
+                                        <input type="file" accept=".html,.htm" onchange="handleMinutesHtmlUpload(event, '${editId || ''}')" class="hidden" id="html-file-input-${editId || 'new'}">
+                                    </label>
+                                    <span id="html-file-name-${editId || 'new'}" class="text-sm text-gray-600">
+                                        ${minute && minute.htmlFile ? minute.htmlFile.name : 'ファイル未選択'}
+                                    </span>
+                                </div>
+                                <p class="text-xs text-gray-500 mt-2">議事録のHTMLファイルをアップロードすると、ワンクリックで開けます</p>
+                            </div>
+                            <div>
+                                <label class="block text-sm font-medium text-gray-700 mb-2">参加者（カンマ区切り）</label>
+                                <input type="text" name="participants" value="${minute ? minute.participants.join(', ') : ''}"
+                                    placeholder="例: 田中太郎, 佐藤花子, 鈴木一郎"
+                                    class="w-full px-4 py-3 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent">
+                            </div>
+                            <div>
+                                <label class="block text-sm font-medium text-gray-700 mb-2">メモ・備考</label>
+                                <textarea name="content" rows="5"
+                                    placeholder="会議のメモや補足情報を入力してください（任意）"
+                                    class="w-full px-4 py-3 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent">${minute ? minute.content : ''}</textarea>
+                            </div>
+                            <div class="flex gap-3 pt-4">
+                                <button type="submit" class="flex-1 px-6 py-3 bg-blue-600 text-white rounded-lg hover:bg-blue-700 font-medium transition-colors">
+                                    ${editId ? '更新' : '追加'}
+                                </button>
+                                <button type="button" onclick="hideMinutesForm()" class="px-6 py-3 bg-gray-200 text-gray-700 rounded-lg hover:bg-gray-300 font-medium transition-colors">
+                                    キャンセル
+                                </button>
+                            </div>
+                        </form>
+                    </div>
+                </div>
+            `;
+        }
+
+        let tempHtmlFile = null;
+
+        function handleMinutesHtmlUpload(event, editId) {
+            const file = event.target.files[0];
+            if (!file) return;
+
+            if (!file.name.endsWith('.html') && !file.name.endsWith('.htm')) {
+                alert('HTMLファイル（.html または .htm）を選択してください');
+                return;
+            }
+
+            const reader = new FileReader();
+            reader.onload = function(e) {
+                tempHtmlFile = {
+                    name: file.name,
+                    content: e.target.result,
+                    uploadedAt: new Date().toISOString()
+                };
+                document.getElementById(`html-file-name-${editId || 'new'}`).textContent = file.name;
+            };
+            reader.readAsText(file);
+        }
+
+        function hideMinutesForm() {
+            document.getElementById('minutes-form-container').innerHTML = '';
+        }
+
+        function saveMinutes(e, editId) {
+            e.preventDefault();
+            const form = e.target;
+            
+            const existingMinute = editId ? state.minutes.find(m => m.id === editId) : null;
+            
+            const data = {
+                id: editId || Date.now().toString(),
+                title: form.title.value,
+                date: form.date.value,
+                participants: form.participants.value.split(',').map(p => p.trim()).filter(p => p),
+                content: form.content.value,
+                htmlFile: tempHtmlFile || (existingMinute ? existingMinute.htmlFile : null),
+                attachments: editId ? existingMinute.attachments : [],
+                createdAt: editId ? existingMinute.createdAt : new Date().toISOString()
+            };
+
+            if (editId) {
+                const index = state.minutes.findIndex(m => m.id === editId);
+                state.minutes[index] = data;
+            } else {
+                state.minutes.push(data);
+            }
+
+            saveData('minutes', state.minutes);
+            tempHtmlFile = null;
+            hideMinutesForm();
+            document.getElementById('minutes-list').innerHTML = renderMinutesList();
+        }
+
+        function editMinutes(id) {
+            showMinutesForm(id);
+        }
+
+        function deleteMinutes(id) {
+            if (confirm('この議事録を削除しますか？')) {
+                saveData('minutes', state.minutes.filter(m => m.id !== id));
+                document.getElementById('minutes-list').innerHTML = renderMinutesList();
+            }
+        }
+
+
+        // Files Component
+        function renderFiles() {
+            return `
+                <div class="space-y-6">
+                    <div class="flex items-center gap-3">
+                        ${getSvgIcon('folder')}
+                        <div>
+                            <h3 class="text-xl font-bold text-gray-800">分析データ・ファイル管理</h3>
+                            <p class="text-sm text-gray-500">分析データとファイルを一元管理</p>
+                        </div>
+                    </div>
+
+                    <div class="bg-white p-6 rounded-lg shadow-md border border-gray-200">
+                        <h4 class="text-lg font-bold mb-4 text-gray-800">ファイルをアップロード</h4>
+                        <form onsubmit="uploadDataFile(event)" class="space-y-4">
+                            <div>
+                                <label class="block text-sm font-medium text-gray-700 mb-1">カテゴリ</label>
+                                <select name="category" class="w-full px-3 py-2 border border-gray-300 rounded-lg">
+                                    <option value="分析データ">分析データ</option>
+                                    <option value="ローデータ">ローデータ</option>
+                                    <option value="レポート">レポート</option>
+                                    <option value="その他">その他</option>
+                                </select>
+                            </div>
+                            <div>
+                                <label class="block text-sm font-medium text-gray-700 mb-1">説明（任意）</label>
+                                <input type="text" name="description" placeholder="ファイルの説明を入力"
+                                    class="w-full px-3 py-2 border border-gray-300 rounded-lg">
+                            </div>
+                            <label class="flex items-center justify-center gap-3 bg-blue-600 text-white px-6 py-3 rounded-lg hover:bg-blue-700 cursor-pointer">
+                                ${getSvgIcon('upload')}
+                                ファイルを選択してアップロード
+                                <input type="file" name="files" multiple class="hidden">
+                            </label>
+                            <button type="submit" class="hidden">Submit</button>
+                        </form>
+                    </div>
+
+                    <div class="bg-white p-4 rounded-lg shadow-md border border-gray-200">
+                        <div class="flex gap-4">
+                            <div class="flex-1 relative">
+                                ${getSvgIcon('search')}
+                                <input type="text" id="file-search" onkeyup="filterFiles()" placeholder="ファイル名や説明で検索..."
+                                    class="w-full pl-10 pr-3 py-2 border border-gray-300 rounded-lg">
+                            </div>
+                            <select id="file-category-filter" onchange="filterFiles()" class="px-3 py-2 border border-gray-300 rounded-lg">
+                                <option value="all">全カテゴリ</option>
+                                <option value="分析データ">分析データ</option>
+                                <option value="ローデータ">ローデータ</option>
+                                <option value="レポート">レポート</option>
+                                <option value="その他">その他</option>
+                            </select>
+                        </div>
+                    </div>
+
+                    <div id="files-table">${renderFilesTable()}</div>
+
+                    <div class="grid grid-cols-4 gap-4">
+                        <div class="bg-white p-4 rounded-lg shadow-md border border-gray-200">
+                            <p class="text-sm text-gray-500 mb-1">総ファイル数</p>
+                            <p class="text-2xl font-bold text-gray-800">${state.dataFiles.length}</p>
+                        </div>
+                        ${['分析データ', 'ローデータ', 'レポート'].map(cat => `
+                            <div class="bg-white p-4 rounded-lg shadow-md border border-gray-200">
+                                <p class="text-sm text-gray-500 mb-1">${cat}</p>
+                                <p class="text-2xl font-bold text-blue-600">${state.dataFiles.filter(f => f.category === cat).length}</p>
+                            </div>
+                        `).join('')}
+                    </div>
+                </div>
+            `;
+        }
+
+        function renderFilesTable(filtered = null) {
+            const files = filtered || state.dataFiles;
+            return `
+                <div class="bg-white rounded-lg shadow-md border border-gray-200 overflow-hidden">
+                    <table class="w-full">
+                        <thead class="bg-gray-50 border-b border-gray-200">
+                            <tr>
+                                <th class="text-left px-6 py-3 text-xs font-medium text-gray-500 uppercase">ファイル名</th>
+                                <th class="text-left px-6 py-3 text-xs font-medium text-gray-500 uppercase">カテゴリ</th>
+                                <th class="text-left px-6 py-3 text-xs font-medium text-gray-500 uppercase">サイズ</th>
+                                <th class="text-left px-6 py-3 text-xs font-medium text-gray-500 uppercase">アップロード日</th>
+                                <th class="text-left px-6 py-3 text-xs font-medium text-gray-500 uppercase">アクション</th>
+                            </tr>
+                        </thead>
+                        <tbody class="divide-y divide-gray-200">
+                            ${files.length === 0 ? `
+                                <tr>
+                                    <td colspan="5" class="px-6 py-12 text-center text-gray-500">
+                                        ${state.dataFiles.length === 0 ? 'ファイルがまだアップロードされていません。' : '検索条件に一致するファイルがありません。'}
+                                    </td>
+                                </tr>
+                            ` : files.map(file => `
+                                <tr class="hover:bg-gray-50">
+                                    <td class="px-6 py-4">
+                                        <div class="flex items-center gap-3">
+                                            ${getSvgIcon('file-text')}
+                                            <div>
+                                                <p class="text-sm font-medium text-gray-800">${file.name}</p>
+                                                ${file.description ? `<p class="text-xs text-gray-500">${file.description}</p>` : ''}
+                                            </div>
+                                        </div>
+                                    </td>
+                                    <td class="px-6 py-4">
+                                        <span class="px-3 py-1 rounded-full text-xs font-medium bg-blue-100 text-blue-800 border border-blue-300">
+                                            ${file.category}
+                                        </span>
+                                    </td>
+                                    <td class="px-6 py-4 text-sm text-gray-600">${formatFileSize(file.size)}</td>
+                                    <td class="px-6 py-4 text-sm text-gray-600">${new Date(file.uploadedAt).toLocaleDateString('ja-JP')}</td>
+                                    <td class="px-6 py-4">
+                                        <button onclick="deleteDataFile('${file.id}')" class="p-2 text-red-600 hover:bg-red-50 rounded-lg">
+                                            ${getSvgIcon('trash')}
+                                        </button>
+                                    </td>
+                                </tr>
+                            `).join('')}
+                        </tbody>
+                    </table>
+                </div>
+            `;
+        }
+
+        function uploadDataFile(e) {
+            e.preventDefault();
+            const form = e.target;
+            const files = Array.from(form.files.files);
+            const category = form.category.value;
+            const description = form.description.value;
+
+            files.forEach(file => {
+                const data = {
+                    id: Date.now().toString() + Math.random(),
+                    name: file.name,
+                    category: category,
+                    type: file.type || 'unknown',
+                    size: file.size,
+                    uploadedAt: new Date().toISOString(),
+                    description: description
+                };
+                state.dataFiles.push(data);
+            });
+
+            saveData('dataFiles', state.dataFiles);
+            form.reset();
+            navigateTo('files');
+        }
+
+        function deleteDataFile(id) {
+            if (confirm('このファイルを削除しますか？')) {
+                saveData('dataFiles', state.dataFiles.filter(f => f.id !== id));
+                document.getElementById('files-table').innerHTML = renderFilesTable();
+            }
+        }
+
+        function filterFiles() {
+            const search = document.getElementById('file-search').value.toLowerCase();
+            const category = document.getElementById('file-category-filter').value;
+            
+            const filtered = state.dataFiles.filter(file => {
+                const matchesSearch = file.name.toLowerCase().includes(search) || 
+                                     (file.description && file.description.toLowerCase().includes(search));
+                const matchesCategory = category === 'all' || file.category === category;
+                return matchesSearch && matchesCategory;
+            });
+
+            document.getElementById('files-table').innerHTML = renderFilesTable(filtered);
+        }
+
+        function formatFileSize(bytes) {
+            if (bytes < 1024) return bytes + ' B';
+            if (bytes < 1024 * 1024) return (bytes / 1024).toFixed(2) + ' KB';
+            return (bytes / (1024 * 1024)).toFixed(2) + ' MB';
+        }
+
+        // Queries Component
+        function renderQueries() {
+            return `
+                <div class="space-y-6">
+                    <div class="flex justify-between items-center">
+                        <div class="flex items-center gap-3">
+                            ${getSvgIcon('database')}
+                            <div>
+                                <h3 class="text-xl font-bold text-gray-800">クエリ管理</h3>
+                                <p class="text-sm text-gray-500">よく使うクエリを保存・管理</p>
+                            </div>
+                        </div>
+                        <button onclick="showQueryForm()" class="flex items-center gap-2 bg-blue-600 text-white px-4 py-2 rounded-lg hover:bg-blue-700 transition-colors shadow-md">
+                            ${getSvgIcon('plus')}
+                            新規クエリ追加
+                        </button>
+                    </div>
+                    <div id="query-form-container"></div>
+                    <div id="queries-list">${renderQueriesList()}</div>
+
+                    <div class="grid grid-cols-5 gap-4">
+                        <div class="bg-white p-4 rounded-lg shadow-md border border-gray-200">
+                            <p class="text-sm text-gray-500 mb-1">総クエリ数</p>
+                            <p class="text-2xl font-bold text-gray-800">${state.queries.length}</p>
+                        </div>
+                        ${['データ抽出', 'データ集計', 'データ分析', 'レポート生成'].map(cat => `
+                            <div class="bg-white p-4 rounded-lg shadow-md border border-gray-200">
+                                <p class="text-sm text-gray-500 mb-1">${cat}</p>
+                                <p class="text-2xl font-bold text-blue-600">${state.queries.filter(q => q.category === cat).length}</p>
+                            </div>
+                        `).join('')}
+                    </div>
+                </div>
+            `;
+        }
+
+        function renderQueriesList() {
+            if (state.queries.length === 0) {
+                return '<div class="bg-white p-12 rounded-lg shadow-md text-center text-gray-500">クエリがまだ登録されていません。</div>';
+            }
+            return state.queries.map(query => `
+                <div class="bg-white p-6 rounded-lg shadow-md border border-gray-200 hover:shadow-lg transition-shadow mb-4">
+                    <div class="flex justify-between items-start mb-3">
+                        <div class="flex-1">
+                            <div class="flex items-center gap-2 mb-2">
+                                <h4 class="text-lg font-bold text-gray-800">${query.title}</h4>
+                                <span class="px-3 py-1 rounded-full text-xs font-medium border ${getQueryCategoryClass(query.category)}">
+                                    ${query.category}
+                                </span>
+                            </div>
+                            ${query.lastUsed ? `<p class="text-xs text-gray-500">最終使用: ${new Date(query.lastUsed).toLocaleDateString('ja-JP')}</p>` : ''}
+                        </div>
+                        <div class="flex gap-2">
+                            <button onclick="editQuery('${query.id}')" class="p-2 text-blue-600 hover:bg-blue-50 rounded-lg">
+                                ${getSvgIcon('edit')}
+                            </button>
+                            <button onclick="deleteQuery('${query.id}')" class="p-2 text-red-600 hover:bg-red-50 rounded-lg">
+                                ${getSvgIcon('trash')}
+                            </button>
+                        </div>
+                    </div>
+                    <div class="bg-gray-900 text-gray-100 p-4 rounded-lg mb-3 overflow-x-auto">
+                        <pre class="text-sm font-mono">${query.query}</pre>
+                    </div>
+                    <div class="flex gap-2">
+                        <button onclick="copyQuery('${query.id}')" class="flex items-center gap-2 px-3 py-2 bg-gray-100 text-gray-700 rounded-lg hover:bg-gray-200 text-sm">
+                            ${getSvgIcon('copy')}
+                            コピー
+                        </button>
+                        <button onclick="useQuery('${query.id}')" class="flex items-center gap-2 px-3 py-2 bg-blue-50 text-blue-600 rounded-lg hover:bg-blue-100 text-sm">
+                            使用
+                        </button>
+                        <span class="text-xs text-gray-400 ml-auto self-center">
+                            作成日: ${new Date(query.createdAt).toLocaleDateString('ja-JP')}
+                        </span>
+                    </div>
+                </div>
+            `).join('');
+        }
+
+        function showQueryForm(editId = null) {
+            const query = editId ? state.queries.find(q => q.id === editId) : null;
+            document.getElementById('query-form-container').innerHTML = `
+                <div class="bg-white p-6 rounded-lg shadow-md border border-gray-200">
+                    <h4 class="text-lg font-bold mb-4 text-gray-800">${editId ? 'クエリを編集' : '新しいクエリを追加'}</h4>
+                    <form onsubmit="saveQuery(event, '${editId || ''}')" class="space-y-4">
+                        <div>
+                            <label class="block text-sm font-medium text-gray-700 mb-1">タイトル</label>
+                            <input type="text" name="title" value="${query ? query.title : ''}" required
+                                class="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500">
+                        </div>
+                        <div>
+                            <label class="block text-sm font-medium text-gray-700 mb-1">カテゴリ</label>
+                            <select name="category" class="w-full px-3 py-2 border border-gray-300 rounded-lg">
+                                <option value="データ抽出" ${!query || query.category === 'データ抽出' ? 'selected' : ''}>データ抽出</option>
+                                <option value="データ集計" ${query && query.category === 'データ集計' ? 'selected' : ''}>データ集計</option>
+                                <option value="データ分析" ${query && query.category === 'データ分析' ? 'selected' : ''}>データ分析</option>
+                                <option value="レポート生成" ${query && query.category === 'レポート生成' ? 'selected' : ''}>レポート生成</option>
+                                <option value="その他" ${query && query.category === 'その他' ? 'selected' : ''}>その他</option>
+                            </select>
+                        </div>
+                        <div>
+                            <label class="block text-sm font-medium text-gray-700 mb-1">クエリ（SQL等）</label>
+                            <textarea name="query" required rows="8" placeholder="SELECT * FROM table WHERE condition"
+                                class="w-full px-3 py-2 border border-gray-300 rounded-lg font-mono text-sm focus:ring-2 focus:ring-blue-500">${query ? query.query : ''}</textarea>
+                        </div>
+                        <div class="flex gap-2">
+                            <button type="submit" class="px-4 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700">
+                                ${editId ? '更新' : '追加'}
+                            </button>
+                            <button type="button" onclick="hideQueryForm()" class="px-4 py-2 bg-gray-200 text-gray-700 rounded-lg hover:bg-gray-300">
+                                キャンセル
+                            </button>
+                        </div>
+                    </form>
+                </div>
+            `;
+        }
+
+        function hideQueryForm() {
+            document.getElementById('query-form-container').innerHTML = '';
+        }
+
+        function saveQuery(e, editId) {
+            e.preventDefault();
+            const form = e.target;
+            const data = {
+                id: editId || Date.now().toString(),
+                title: form.title.value,
+                category: form.category.value,
+                query: form.query.value,
+                createdAt: editId ? state.queries.find(q => q.id === editId).createdAt : new Date().toISOString(),
+                lastUsed: editId ? state.queries.find(q => q.id === editId).lastUsed : undefined
+            };
+
+            if (editId) {
+                const index = state.queries.findIndex(q => q.id === editId);
+                state.queries[index] = data;
+            } else {
+                state.queries.push(data);
+            }
+
+            saveData('queries', state.queries);
+            hideQueryForm();
+            document.getElementById('queries-list').innerHTML = renderQueriesList();
+        }
+
+        function editQuery(id) {
+            showQueryForm(id);
+        }
+
+        function deleteQuery(id) {
+            if (confirm('このクエリを削除しますか？')) {
+                saveData('queries', state.queries.filter(q => q.id !== id));
+                document.getElementById('queries-list').innerHTML = renderQueriesList();
+            }
+        }
+
+        function copyQuery(id) {
+            const query = state.queries.find(q => q.id === id);
+            navigator.clipboard.writeText(query.query).then(() => {
+                alert('クエリをクリップボードにコピーしました');
+            });
+        }
+
+        function useQuery(id) {
+            const query = state.queries.find(q => q.id === id);
+            query.lastUsed = new Date().toISOString();
+            saveData('queries', state.queries);
+            document.getElementById('queries-list').innerHTML = renderQueriesList();
+        }
+
+        // Issues Component
+        function renderIssues() {
+            const statusCounts = {
+                '分析中': state.issues.filter(i => i.status === '分析中').length,
+                '回答待ち': state.issues.filter(i => i.status === '回答待ち').length,
+                '回答済み': state.issues.filter(i => i.status === '回答済み').length,
+                '完了': state.issues.filter(i => i.status === '完了').length
+            };
+
+            return `
+                <div class="space-y-6">
+                    <div class="flex justify-between items-center">
+                        <div class="flex items-center gap-3">
+                            ${getSvgIcon('message-circle')}
+                            <div>
+                                <h3 class="text-xl font-bold text-gray-800">課題管理（タスク管理）</h3>
+                                <p class="text-sm text-gray-500">分析から回答までの進捗を管理</p>
+                            </div>
+                        </div>
+                        <button onclick="showIssueForm()" class="flex items-center gap-2 bg-blue-600 text-white px-4 py-2 rounded-lg hover:bg-blue-700 transition-colors shadow-md">
+                            ${getSvgIcon('plus')}
+                            新規課題追加
+                        </button>
+                    </div>
+
+                    <div class="grid grid-cols-4 gap-4">
+                        <div class="bg-white p-4 rounded-lg shadow-md border-l-4 border-blue-400">
+                            <p class="text-sm text-gray-500 mb-1">分析中</p>
+                            <p class="text-2xl font-bold text-blue-500">${statusCounts['分析中']}</p>
+                        </div>
+                        <div class="bg-white p-4 rounded-lg shadow-md border-l-4 border-blue-500">
+                            <p class="text-sm text-gray-500 mb-1">回答待ち</p>
+                            <p class="text-2xl font-bold text-blue-600">${statusCounts['回答待ち']}</p>
+                        </div>
+                        <div class="bg-white p-4 rounded-lg shadow-md border-l-4 border-blue-700">
+                            <p class="text-sm text-gray-500 mb-1">回答済み</p>
+                            <p class="text-2xl font-bold text-blue-800">${statusCounts['回答済み']}</p>
+                        </div>
+                        <div class="bg-white p-4 rounded-lg shadow-md border-l-4 border-blue-900">
+                            <p class="text-sm text-gray-500 mb-1">完了</p>
+                            <p class="text-2xl font-bold text-blue-900">${statusCounts['完了']}</p>
+                        </div>
+                    </div>
+
+                    <div class="bg-white p-4 rounded-lg shadow-md border border-gray-200">
+                        <div class="flex gap-4">
+                            <select id="issue-status-filter" onchange="filterIssues()" class="px-3 py-1.5 border border-gray-300 rounded-lg text-sm">
+                                <option value="all">全ステータス</option>
+                                <option value="分析中">分析中</option>
+                                <option value="回答待ち">回答待ち</option>
+                                <option value="回答済み">回答済み</option>
+                                <option value="完了">完了</option>
+                            </select>
+                            <select id="issue-priority-filter" onchange="filterIssues()" class="px-3 py-1.5 border border-gray-300 rounded-lg text-sm">
+                                <option value="all">全優先度</option>
+                                <option value="high">高</option>
+                                <option value="medium">中</option>
+                                <option value="low">低</option>
+                            </select>
+                        </div>
+                    </div>
+
+                    <div id="issue-form-container"></div>
+                    <div id="issues-list">${renderIssuesList()}</div>
+                </div>
+            `;
+        }
+
+        function renderIssuesList(filtered = null) {
+            const issues = filtered || state.issues;
+            if (issues.length === 0) {
+                return '<div class="bg-white p-12 rounded-lg shadow-md text-center text-gray-500">課題がまだ登録されていません。</div>';
+            }
+            return issues.map(issue => `
+                <div class="bg-white p-6 rounded-lg shadow-md border border-gray-200 hover:shadow-lg transition-shadow mb-4">
+                    <div class="flex justify-between items-start mb-3">
+                        <div class="flex-1">
+                            <h4 class="text-lg font-bold text-gray-800 mb-2">${issue.title}</h4>
+                            <p class="text-gray-600 mb-3">${issue.description}</p>
+                        </div>
+                        <div class="flex gap-2">
+                            <button onclick="editIssue('${issue.id}')" class="p-2 text-blue-600 hover:bg-blue-50 rounded-lg">
+                                ${getSvgIcon('edit')}
+                            </button>
+                            <button onclick="deleteIssue('${issue.id}')" class="p-2 text-red-600 hover:bg-red-50 rounded-lg">
+                                ${getSvgIcon('trash')}
+                            </button>
+                        </div>
+                    </div>
+                    <div class="flex flex-wrap gap-2 mb-3">
+                        <span class="px-3 py-1 rounded-full text-xs font-medium border ${getIssueStatusClass(issue.status)}">
+                            ${issue.status}
+                        </span>
+                        <span class="px-3 py-1 rounded-full text-xs font-medium border ${getPriorityClass(issue.priority)}">
+                            優先度: ${getPriorityLabel(issue.priority)}
+                        </span>
+                    </div>
+                    <div class="flex items-center justify-between text-sm text-gray-500">
+                        <div class="flex gap-4">
+                            <span>担当: <span class="font-medium text-gray-700">${issue.assignee}</span></span>
+                            <span>期限: <span class="font-medium text-gray-700">${new Date(issue.dueDate).toLocaleDateString('ja-JP')}</span></span>
+                        </div>
+                        <span class="text-xs">更新: ${new Date(issue.updatedAt).toLocaleDateString('ja-JP')}</span>
+                    </div>
+                </div>
+            `).join('');
+        }
+
+        function showIssueForm(editId = null) {
+            const issue = editId ? state.issues.find(i => i.id === editId) : null;
+            document.getElementById('issue-form-container').innerHTML = `
+                <div class="bg-white p-6 rounded-lg shadow-md border border-gray-200">
+                    <h4 class="text-lg font-bold mb-4 text-gray-800">${editId ? '課題を編集' : '新しい課題を追加'}</h4>
+                    <form onsubmit="saveIssue(event, '${editId || ''}')" class="space-y-4">
+                        <div>
+                            <label class="block text-sm font-medium text-gray-700 mb-1">タイトル</label>
+                            <input type="text" name="title" value="${issue ? issue.title : ''}" required
+                                class="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500">
+                        </div>
+                        <div>
+                            <label class="block text-sm font-medium text-gray-700 mb-1">詳細</label>
+                            <textarea name="description" required rows="3"
+                                class="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500">${issue ? issue.description : ''}</textarea>
+                        </div>
+                        <div class="grid grid-cols-2 gap-4">
+                            <div>
+                                <label class="block text-sm font-medium text-gray-700 mb-1">ステータス</label>
+                                <select name="status" class="w-full px-3 py-2 border border-gray-300 rounded-lg">
+                                    <option value="分析中" ${!issue || issue.status === '分析中' ? 'selected' : ''}>分析中</option>
+                                    <option value="回答待ち" ${issue && issue.status === '回答待ち' ? 'selected' : ''}>回答待ち</option>
+                                    <option value="回答済み" ${issue && issue.status === '回答済み' ? 'selected' : ''}>回答済み</option>
+                                    <option value="完了" ${issue && issue.status === '完了' ? 'selected' : ''}>完了</option>
+                                </select>
+                            </div>
+                            <div>
+                                <label class="block text-sm font-medium text-gray-700 mb-1">優先度</label>
+                                <select name="priority" class="w-full px-3 py-2 border border-gray-300 rounded-lg">
+                                    <option value="high" ${issue && issue.priority === 'high' ? 'selected' : ''}>高</option>
+                                    <option value="medium" ${!issue || issue.priority === 'medium' ? 'selected' : ''}>中</option>
+                                    <option value="low" ${issue && issue.priority === 'low' ? 'selected' : ''}>低</option>
+                                </select>
+                            </div>
+                        </div>
+                        <div class="grid grid-cols-2 gap-4">
+                            <div>
+                                <label class="block text-sm font-medium text-gray-700 mb-1">担当者</label>
+                                <input type="text" name="assignee" value="${issue ? issue.assignee : ''}" required
+                                    class="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500">
+                            </div>
+                            <div>
+                                <label class="block text-sm font-medium text-gray-700 mb-1">期限</label>
+                                <input type="date" name="dueDate" value="${issue ? issue.dueDate : ''}" required
+                                    class="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500">
+                            </div>
+                        </div>
+                        <div class="flex gap-2">
+                            <button type="submit" class="px-4 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700">
+                                ${editId ? '更新' : '追加'}
+                            </button>
+                            <button type="button" onclick="hideIssueForm()" class="px-4 py-2 bg-gray-200 text-gray-700 rounded-lg hover:bg-gray-300">
+                                キャンセル
+                            </button>
+                        </div>
+                    </form>
+                </div>
+            `;
+        }
+
+        function hideIssueForm() {
+            document.getElementById('issue-form-container').innerHTML = '';
+        }
+
+        function saveIssue(e, editId) {
+            e.preventDefault();
+            const form = e.target;
+            const data = {
+                id: editId || Date.now().toString(),
+                title: form.title.value,
+                description: form.description.value,
+                status: form.status.value,
+                priority: form.priority.value,
+                assignee: form.assignee.value,
+                dueDate: form.dueDate.value,
+                createdAt: editId ? state.issues.find(i => i.id === editId).createdAt : new Date().toISOString(),
+                updatedAt: new Date().toISOString()
+            };
+
+            if (editId) {
+                const index = state.issues.findIndex(i => i.id === editId);
+                state.issues[index] = data;
+            } else {
+                state.issues.push(data);
+            }
+
+            saveData('issues', state.issues);
+            hideIssueForm();
+            navigateTo('issues');
+        }
+
+        function editIssue(id) {
+            showIssueForm(id);
+        }
+
+        function deleteIssue(id) {
+            if (confirm('この課題を削除しますか？')) {
+                saveData('issues', state.issues.filter(i => i.id !== id));
+                document.getElementById('issues-list').innerHTML = renderIssuesList();
+            }
+        }
+
+        function filterIssues() {
+            const statusFilter = document.getElementById('issue-status-filter').value;
+            const priorityFilter = document.getElementById('issue-priority-filter').value;
+
+            const filtered = state.issues.filter(issue => {
+                const matchesStatus = statusFilter === 'all' || issue.status === statusFilter;
+                const matchesPriority = priorityFilter === 'all' || issue.priority === priorityFilter;
+                return matchesStatus && matchesPriority;
+            });
+
+            document.getElementById('issues-list').innerHTML = renderIssuesList(filtered);
+        }
+
+        // Dashboard Component
+        function renderDashboard() {
+            return `
+                <div class="space-y-6">
+                    <div class="flex items-center justify-between">
+                        <div class="flex items-center gap-3">
+                            ${getSvgIcon('trending-up')}
+                            <div>
+                                <h3 class="text-xl font-semibold text-gray-800">基礎データ</h3>
+                                <p class="text-sm text-gray-500">基礎データとスプレッドシートを管理</p>
+                            </div>
+                        </div>
+                        <button onclick="showDashboardForm()" class="px-4 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 flex items-center gap-2">
+                            ${getSvgIcon('plus')}
+                            データ追加
+                        </button>
+                    </div>
+
+                    <div id="dashboard-form-container"></div>
+                    <div id="dashboard-list">${renderDashboardList()}</div>
+                </div>
+            `;
+        }
+
+        function renderDashboardList() {
+            if (state.dashboard.length === 0) {
+                return '<div class="bg-white p-12 rounded-lg shadow-md text-center text-gray-500">基礎データがまだ登録されていません。</div>';
+            }
+            return state.dashboard.map(data => `
+                <div class="bg-white p-6 rounded-lg shadow-md border border-gray-200 hover:shadow-lg transition-shadow mb-4">
+                    <div class="flex justify-between items-start mb-3">
+                        <div class="flex-1">
+                            <h4 class="text-lg font-semibold text-gray-800 mb-2">${data.name}</h4>
+                            ${data.url ? `
+                                <a href="${data.url}" target="_blank" class="inline-flex items-center gap-1 text-blue-600 hover:text-blue-700 text-sm mb-2">
+                                    <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M10 6H6a2 2 0 00-2 2v10a2 2 0 002 2h10a2 2 0 002-2v-4M14 4h6m0 0v6m0-6L10 14"/>
+                                    </svg>
+                                    スプレッドシートを開く
+                                </a>
+                            ` : ''}
+                            <p class="text-gray-600 text-sm">${data.description || '説明なし'}</p>
+                        </div>
+                        <div class="flex gap-2">
+                            <button onclick="editDashboardData('${data.id}')" class="p-2 text-blue-600 hover:bg-blue-50 rounded-lg">
+                                ${getSvgIcon('edit')}
+                            </button>
+                            <button onclick="deleteDashboardData('${data.id}')" class="p-2 text-red-600 hover:bg-red-50 rounded-lg">
+                                ${getSvgIcon('trash')}
+                            </button>
+                        </div>
+                    </div>
+                    <div class="text-xs text-gray-400">
+                        追加日: ${new Date(data.createdAt).toLocaleDateString('ja-JP')}
+                    </div>
+                </div>
+            `).join('');
+        }
+
+        function showDashboardForm(editId = null) {
+            const data = editId ? state.dashboard.find(d => d.id === editId) : null;
+            document.getElementById('dashboard-form-container').innerHTML = `
+                <div class="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50" onclick="if(event.target === this) hideDashboardForm()">
+                    <div class="bg-white p-8 rounded-xl shadow-2xl max-w-2xl w-full mx-4 max-h-[90vh] overflow-y-auto" onclick="event.stopPropagation()">
+                        <div class="flex justify-between items-center mb-6">
+                            <h4 class="text-2xl font-semibold text-gray-800">${editId ? 'データを編集' : '新しいデータを追加'}</h4>
+                            <button onclick="hideDashboardForm()" class="p-2 hover:bg-gray-100 rounded-lg transition-colors">
+                                ${getSvgIcon('x')}
+                            </button>
+                        </div>
+                        <form onsubmit="saveDashboardData(event, '${editId || ''}')" class="space-y-5">
+                            <div>
+                                <label class="block text-sm font-medium text-gray-700 mb-2">データ名</label>
+                                <input type="text" name="name" value="${data ? data.name : ''}" required
+                                    placeholder="例: 月次KPIレポート"
+                                    class="w-full px-4 py-3 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent">
+                            </div>
+                            <div>
+                                <label class="block text-sm font-medium text-gray-700 mb-2">スプレッドシートURL</label>
+                                <input type="url" name="url" value="${data ? data.url : ''}"
+                                    placeholder="https://docs.google.com/spreadsheets/..."
+                                    class="w-full px-4 py-3 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent">
+                            </div>
+                            <div>
+                                <label class="block text-sm font-medium text-gray-700 mb-2">説明</label>
+                                <textarea name="description" rows="5"
+                                    placeholder="データの内容や用途を入力してください"
+                                    class="w-full px-4 py-3 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent">${data ? data.description : ''}</textarea>
+                            </div>
+                            <div class="flex gap-3 pt-4">
+                                <button type="submit" class="flex-1 px-6 py-3 bg-blue-600 text-white rounded-lg hover:bg-blue-700 font-medium transition-colors">
+                                    ${editId ? '更新' : '追加'}
+                                </button>
+                                <button type="button" onclick="hideDashboardForm()" class="px-6 py-3 bg-gray-200 text-gray-700 rounded-lg hover:bg-gray-300 font-medium transition-colors">
+                                    キャンセル
+                                </button>
+                            </div>
+                        </form>
+                    </div>
+                </div>
+            `;
+        }
+
+        function hideDashboardForm() {
+            document.getElementById('dashboard-form-container').innerHTML = '';
+        }
+
+        function saveDashboardData(e, editId) {
+            e.preventDefault();
+            const form = e.target;
+            const data = {
+                id: editId || Date.now().toString(),
+                name: form.name.value,
+                url: form.url.value,
+                description: form.description.value,
+                createdAt: editId ? state.dashboard.find(d => d.id === editId).createdAt : new Date().toISOString()
+            };
+
+            if (editId) {
+                const index = state.dashboard.findIndex(d => d.id === editId);
+                state.dashboard[index] = data;
+            } else {
+                state.dashboard.push(data);
+            }
+
+            saveData('dashboard', state.dashboard);
+            hideDashboardForm();
+            document.getElementById('dashboard-list').innerHTML = renderDashboardList();
+        }
+
+        function editDashboardData(id) {
+            showDashboardForm(id);
+        }
+
+        function deleteDashboardData(id) {
+            if (confirm('このデータを削除しますか？')) {
+                state.dashboard = state.dashboard.filter(d => d.id !== id);
+                saveData('dashboard', state.dashboard);
+                document.getElementById('dashboard-list').innerHTML = renderDashboardList();
+            }
+        }
+
+
+        // Utility Functions
+        function getPriorityClass(priority) {
+            const classes = {
+                high: 'bg-red-100 text-red-800 border-red-300',
+                medium: 'bg-yellow-100 text-yellow-800 border-yellow-300',
+                low: 'bg-green-100 text-green-800 border-green-300'
+            };
+            return classes[priority] || classes.medium;
+        }
+
+        function getPriorityLabel(priority) {
+            const labels = { high: '高', medium: '中', low: '低' };
+            return labels[priority] || '中';
+        }
+
+        function getStatusClass(status) {
+            const classes = {
+                active: 'bg-blue-100 text-blue-800 border-blue-300',
+                completed: 'bg-green-100 text-green-800 border-green-300',
+                pending: 'bg-gray-100 text-gray-800 border-gray-300'
+            };
+            return classes[status] || classes.active;
+        }
+
+        function getStatusLabel(status) {
+            const labels = { active: '進行中', completed: '完了', pending: '保留中' };
+            return labels[status] || '進行中';
+        }
+
+
+        function getIssueStatusClass(status) {
+            const classes = {
+                '分析中': 'bg-blue-100 text-blue-800 border-blue-300',
+                '回答待ち': 'bg-yellow-100 text-yellow-800 border-yellow-300',
+                '回答済み': 'bg-purple-100 text-purple-800 border-purple-300',
+                '完了': 'bg-green-100 text-green-800 border-green-300'
+            };
+            return classes[status] || classes['分析中'];
+        }
+
+        function getQueryCategoryClass(category) {
+            const classes = {
+                'データ抽出': 'bg-blue-100 text-blue-800 border-blue-300',
+                'データ集計': 'bg-green-100 text-green-800 border-green-300',
+                'データ分析': 'bg-purple-100 text-purple-800 border-purple-300',
+                'レポート生成': 'bg-orange-100 text-orange-800 border-orange-300',
+                'その他': 'bg-gray-100 text-gray-800 border-gray-300'
+            };
+            return classes[category] || classes['その他'];
+        }
+
+        // Initialize app
+        init();
+    </script>
+</body>
+</html>
+
